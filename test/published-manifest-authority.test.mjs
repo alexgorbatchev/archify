@@ -54,7 +54,7 @@ test('published manifest gate follows its validated source rather than the runni
     const gh = `#!${process.execPath}\nconst fs = require('node:fs');
 const args = process.argv.slice(2); fs.appendFileSync(process.env.REQUESTS, JSON.stringify(args)+'\\n');
 const endpoint = args[1];
-if (endpoint === 'repos/tt-a1i/archify/releases/latest') console.log('v3.0.0');
+if (endpoint === 'repos/tt-a1i/archify/releases?per_page=100') console.log('v3.0.0');
 else if (endpoint === 'repos/tt-a1i/archify/releases/tags/v3.0.0') console.log('17');
 else if (endpoint === 'repos/tt-a1i/archify/releases/assets/17') process.stdout.write(fs.readFileSync(process.env.PUBLISHED_ARCHIVE));
 else { console.error('wrong release authority: '+endpoint); process.exit(1); }

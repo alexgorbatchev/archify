@@ -8,7 +8,9 @@ for (const [name, manifest] of [
   ['renderer', new URL('../archify/package.json', import.meta.url)],
 ]) {
   const require = createRequire(manifest);
-  const uri = require('fast-uri');
+  // Resolve fast-uri through Ajv: strict installs such as pnpm do not hoist
+  // transitive dependencies to the package root.
+  const uri = createRequire(require.resolve('ajv/package.json'))('fast-uri');
   const Ajv2020 = require('ajv/dist/2020.js').default;
 
   test(`${name}: encoded schemes cannot become executable schemes`, () => {

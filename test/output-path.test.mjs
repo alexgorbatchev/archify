@@ -16,6 +16,24 @@ const workflowFixture = path.join(skillRoot, 'examples/agent-tool-call.workflow.
 const baseFixture = path.join(skillRoot, 'examples/checkout-platform.base.architecture.json');
 const headFixture = path.join(skillRoot, 'examples/checkout-platform.head.architecture.json');
 
+function writePassingChecker(installedScripts) {
+  fs.writeFileSync(path.join(installedScripts, 'check-render-output.mjs'), `
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+const candidate = fs.readFileSync(process.argv[2]);
+console.log(JSON.stringify({
+  ok: true,
+  artifact: { sha256: createHash('sha256').update(candidate).digest('hex'), bytes: candidate.byteLength },
+  checks: [{ name: 'single_svg', ok: true }],
+  composition: {
+    profile: 'showcase',
+    status: 'pass',
+    summary: { errors: 0, warnings: 0 }
+  }
+}));
+`);
+}
+
 function run(args, cwd) {
   return spawnSync(process.execPath, [cli, ...args], {
     cwd,
@@ -23,13 +41,14 @@ function run(args, cwd) {
   });
 }
 
-function copyInstalledSkill(target) {
-  fs.cpSync(skillRoot, target, {
+function copyInstalledSkill(target, sourceRoot = skillRoot) {
+  fs.cpSync(sourceRoot, target, {
     recursive: true,
     filter(source) {
-      const relative = path.relative(skillRoot, source);
-      return relative !== 'node_modules'
-        && !relative.startsWith(`node_modules${path.sep}`)
+      const relative = path.relative(sourceRoot, source);
+      // Package tests create and remove these checkout-local markers concurrently.
+      return !relative.startsWith('.package-negative-')
+        && !relative.split(path.sep).includes('node_modules')
         && relative !== 'test'
         && !relative.startsWith(`test${path.sep}`);
     },
@@ -273,6 +292,7 @@ test('deliver rechecks aliases immediately before committing a verified candidat
   fs.mkdirSync(installedRenderer, { recursive: true });
   fs.mkdirSync(installedScripts, { recursive: true });
   fs.copyFileSync(cli, path.join(installedBin, 'archify.mjs'));
+  fs.cpSync(path.join(skillRoot, 'bin', 'cli'), path.join(installedBin, 'cli'), { recursive: true });
   fs.copyFileSync(
     path.join(skillRoot, 'bin/delivery-update.mjs'),
     path.join(installedBin, 'delivery-update.mjs'),
@@ -309,17 +329,7 @@ while (!fs.existsSync(release) && Date.now() < deadline) {
 if (!fs.existsSync(release)) throw new Error('timed out waiting for output-path race release');
 fs.writeFileSync(output, '<!doctype html><title>verified candidate</title><svg></svg>');
 `);
-  fs.writeFileSync(path.join(installedScripts, 'check-render-output.mjs'), `
-console.log(JSON.stringify({
-  ok: true,
-  checks: [{ name: 'single_svg', ok: true }],
-  composition: {
-    profile: 'showcase',
-    status: 'pass',
-    summary: { errors: 0, warnings: 0 }
-  }
-}));
-`);
+  writePassingChecker(installedScripts);
 
   const inputDirectory = path.join(cwd, 'input');
   const initialOutputDirectory = path.join(cwd, 'safe-output');
@@ -1005,6 +1015,7 @@ test('compare rechecks every target immediately before committing the artifact p
     fs.mkdirSync(directory, { recursive: true });
   }
   fs.copyFileSync(cli, path.join(installedBin, 'archify.mjs'));
+  fs.cpSync(path.join(skillRoot, 'bin', 'cli'), path.join(installedBin, 'cli'), { recursive: true });
   fs.copyFileSync(
     path.join(skillRoot, 'renderers/shared/output-path.mjs'),
     path.join(installedShared, 'output-path.mjs'),
@@ -1038,17 +1049,7 @@ if (path.basename(output) === 'head.html') {
 }
 fs.writeFileSync(output, '<!doctype html><svg role="img"></svg>');
 `);
-  fs.writeFileSync(path.join(installedScripts, 'check-render-output.mjs'), `
-console.log(JSON.stringify({
-  ok: true,
-  checks: [{ name: 'single_svg', ok: true }],
-  composition: {
-    profile: 'showcase',
-    status: 'pass',
-    summary: { errors: 0, warnings: 0 }
-  }
-}));
-`);
+  writePassingChecker(installedScripts);
   fs.writeFileSync(path.join(installedDelta, 'architecture-delta.mjs'), `
 export class ArchitectureDeltaError extends Error {}
 export const annotateArchitectureSideSvg = (svg) => svg;
@@ -1152,3 +1153,23 @@ for (const [relative, label] of [
     assert.doesNotMatch(result.stderr, /ERR_MODULE_NOT_FOUND/);
   });
 }
+
+
+test('installed Skill copy excludes concurrent package-test markers and nested dependencies', () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'archify-copy-marker-'));
+  const source = path.join(out, 'source');
+  const marker = '.package-negative-fixture.txt';
+  const nested = path.join(source, 'modules', 'code-analysis', 'node_modules', 'example');
+  try {
+    fs.mkdirSync(nested, { recursive: true });
+    fs.writeFileSync(path.join(source, marker), 'temporary fixture');
+    fs.writeFileSync(path.join(source, 'keep.txt'), 'runtime');
+    fs.writeFileSync(path.join(nested, 'dependency.txt'), 'dependency');
+    copyInstalledSkill(path.join(out, 'skill'), source);
+    assert.equal(fs.readFileSync(path.join(out, 'skill', 'keep.txt'), 'utf8'), 'runtime');
+    assert.equal(fs.existsSync(path.join(out, 'skill', marker)), false);
+    assert.equal(fs.existsSync(path.join(out, 'skill', 'modules', 'code-analysis', 'node_modules')), false);
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});

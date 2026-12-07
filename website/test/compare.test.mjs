@@ -21,13 +21,19 @@ for (const lang of ['en', 'zh']) {
     const file = `${prefix}compare.html`;
     const documentUrl = new URL(`${prefix}compare${extension}`, origin);
     const all = nodes(parse(fs.readFileSync(path.join(output, file), 'utf8')));
+    const title = text(all.find(node => node.tagName === 'title'));
+    for (const term of lang === 'en' ? ['Mermaid'] : ['Mermaid', '架构图', 'draw.io', 'D2', 'ProcessOn']) {
+      assert.ok(title.includes(term), `${lang}: compare title includes ${term}`);
+    }
+    if (lang === 'en') assert.match(title, /^Mermaid Alternatives for AI Coding Agents/);
     const base = new URL(attr(all.find(node => node.tagName === 'base'), 'href'), documentUrl);
     const article = all.find(node => node.tagName === 'article');
     assert.ok(article, file);
     assert.equal(nodes(article).filter(node => node.tagName === 'h1').length, 1);
 
     const visible = text(article);
-    for (const tool of ['Mermaid', 'Excalidraw', 'PlantUML', 'D2', 'LikeC4', 'Eraser.io']) assert.ok(visible.includes(tool), `${lang}: ${tool}`);
+    for (const tool of ['Mermaid', 'draw.io', 'Excalidraw', 'PlantUML', 'D2', 'LikeC4', 'Eraser.io']) assert.ok(visible.includes(tool), `${lang}: ${tool}`);
+    if (lang === 'zh') assert.ok(visible.includes('ProcessOn'), 'zh: ProcessOn');
     assert.match(visible, lang === 'en' ? /short answer/i : /先说结论/);
     assert.match(visible, lang === 'en' ? /not a lossless converter|not a Mermaid parser/i : /不是无损转换/);
     assert.doesNotMatch(visible, /aggregateRating|reviewCount|ratingValue/);
@@ -56,8 +62,11 @@ for (const lang of ['en', 'zh']) {
       assert.equal(text(next), text(link), `${id}: TOC label matches the section`);
     }
 
-    const links = nodes(article).filter(node => node.tagName === 'a')
-      .map(node => new URL(attr(node, 'href'), base));
+    const articleLinks = nodes(article).filter(node => node.tagName === 'a');
+    for (const skill of ['Diagram Design', 'drawio-skill', 'Fireworks Tech Graph']) {
+      assert.ok(articleLinks.some(link => text(link).trim() === skill), `${lang}: linked agent skill ${skill}`);
+    }
+    const links = articleLinks.map(node => new URL(attr(node, 'href'), base));
     const required = [`agent-diagrams${extension}#mermaid-input`, `start${extension}?type=workflow&input=description`, `cases/mco-runtime${extension}`, 'cases/mco-runtime.architecture.html', 'cases/explainer/p99-tail-latency.html', 'cases/explainer/tls-first-visit.html', 'cases/explainer/first-rental.html', 'cases/life/leave-plan.workflow.html', 'cases/community/shanghai-citywalk.html'];
     for (const target of required) {
       const url = new URL(target, base);

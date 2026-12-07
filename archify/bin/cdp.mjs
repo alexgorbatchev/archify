@@ -41,7 +41,6 @@ export class CdpConnection {
   }
 
   send(method, params = {}, sessionId = undefined, timeoutMs = 15000) {
-    if (this.closedError) return Promise.reject(this.closedError);
     const id = this.nextId++;
     const message = { id, method, params };
     if (sessionId) message.sessionId = sessionId;
@@ -53,38 +52,65 @@ export class CdpConnection {
         error.method = method;
         reject(this.failure('protocol timeout', error));
       }, timeoutMs);
-      this.pending.set(id, { method, resolve, reject, timer });
+      const pending = {
+        method, resolve, reject, timer, writeCompleted: false, transportError: null,
+        fail: (error) => {
+          if (!this.pending.delete(id)) return;
+          clearTimeout(timer);
+          const failure = new Error(error.message, { cause: error });
+          failure.code = error.code;
+          failure.method = method;
+          failure.transportStage = error.transportStage;
+          failure.writeCompleted = pending.writeCompleted;
+          reject(failure);
+        },
+      };
+      this.pending.set(id, pending);
       try {
-        this.write(JSON.stringify(message));
+        this.write(JSON.stringify(message), pending);
       } catch (error) {
-        this.failAll(this.failure('write', error));
+        this.writeFailed(pending, error);
       }
     });
   }
 
+  // A transport whose write throws has lost the connection for every command.
+  writeFailed(pending, error) {
+    this.failAll(this.failure('write', error));
+  }
+
+  // A transport can keep one command pending across a connection failure.
+  retainsPending() {
+    return false;
+  }
+
   waitFor(method, sessionId, timeoutMs = 15000) {
-    if (this.closedError) return Promise.reject(this.closedError);
-    return new Promise((resolve, reject) => {
-      const waiter = { method, sessionId, resolve, reject, timer: null };
+    let waiter;
+    const promise = new Promise((resolve, reject) => {
+      waiter = { method, sessionId, resolve, reject, timer: null };
       waiter.timer = setTimeout(() => {
         this.waiters.splice(this.waiters.indexOf(waiter), 1);
         reject(this.failure('event timeout', new Error(`${method}: event timed out after ${timeoutMs}ms`)));
       }, timeoutMs);
       this.waiters.push(waiter);
     });
+    promise.cancel = () => {
+      const index = this.waiters.indexOf(waiter);
+      if (index >= 0) this.waiters.splice(index, 1);
+      clearTimeout(waiter.timer);
+    };
+    return promise;
   }
 
   failAll(error) {
-    this.closedError ||= error;
     for (const pending of this.pending.values()) {
-      clearTimeout(pending.timer);
-      pending.reject(error);
+      if (this.retainsPending(pending, error)) pending.transportError ??= error;
+      else pending.fail(error);
     }
     for (const waiter of this.waiters) {
       clearTimeout(waiter.timer);
       waiter.reject(error);
     }
-    this.pending.clear();
     this.waiters = [];
   }
 }
@@ -131,6 +157,23 @@ export class WebSocketCdp extends CdpConnection {
     if (error.code) failure.code = error.code;
     if (error.method) failure.method = error.method;
     return failure;
+  }
+
+  // A closed socket never reopens: reject later work with the first failure.
+  send(...args) {
+    return this.closedError ? Promise.reject(this.closedError) : super.send(...args);
+  }
+
+  waitFor(...args) {
+    if (!this.closedError) return super.waitFor(...args);
+    const promise = Promise.reject(this.closedError);
+    promise.cancel = () => {};
+    return promise;
+  }
+
+  failAll(error) {
+    this.closedError ||= error;
+    super.failAll(error);
   }
 
   write(message) {

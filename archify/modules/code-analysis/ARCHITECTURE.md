@@ -90,7 +90,7 @@ See [Java bounds](docs/JAVA.md#method-invocation-source-navigation).
 
 ## JS/TS call facts
 
-Current `js-ts-lexical-v5` adds stable explicit ESM forwarding over captured module-acyclic value paths, with each forwarding statement retained in `calls[].via`; implementation bodies are distinguished from overload signatures. See [the technical guide](docs/TECH-GUIDE.md#explicit-esm-call-forwarding) for scope and unknowns. The v1/v2 contracts below describe historical captures and remain readable without rebinding them.
+Current `js-ts-lexical-v5` adds stable explicit ESM forwarding over captured module-acyclic value paths, with each forwarding statement retained in `calls[].via`; implementation bodies are distinguished from overload signatures. See [the technical guide](docs/TECH-GUIDE.md#bounded-esm-and-commonjs-call-targets) for scope and unknowns. The v1/v2 contracts below describe historical captures and remain readable without rebinding them.
 
 The JS/TS adapter records `CallExpression` sites from parse-valid, non-declaration files. `callModel: "js-ts-lexical-v2"` explicitly identifies this coverage; an empty array without a recognized model does not establish that calls were collected. Adapter revisions identify extraction changes and are not capability flags. Python and Java do not emit this call model.
 
@@ -147,7 +147,13 @@ After successful analysis, `<out>/analysis/` contains:
 - `overview.json`
 - `repo.analysis.html`
 
-Each run is written to a fresh `<out>/analysis.next-*` directory and swapped in only when it succeeds. The run it replaces moves to `<out>/analysis.previous/` and is the comparison for the next run. A failed run is removed, so `<out>/analysis/` always holds the last complete result.
+Each run is written to a fresh staging directory inside the output lock. Once the return data is readable, the current result moves to `<out>/analysis.previous/` and the candidate becomes `<out>/analysis/`. A successful rollback restores both completed reports if publication fails.
+
+`check` also stages its complete output before publishing. Report publication and workbench review saves share an output-directory lock, covering the choice of automatic comparison through publication. Workers write to directories prepared by the lock owner. A retry discards staging before publication only after it can establish that the writer exited.
+
+The Linux lock label binds the writer to the current boot and PID namespace. When a PID remains visible, comparing start times requires a matching time namespace and a procfs view for the same PID namespace. A different or unverifiable identity, including a legacy lock label, leaves the lock in place. On other platforms, share a writable output directory only within one machine and its process view.
+
+An interrupted publication or a failed rollback retains the move plan and backups for recovery. A failed rollback records a terminal state so retries can report that recovery even while the workbench process is alive.
 
 The analysis HTML embeds source context for mapped and evidence files and can display existing results offline. It cannot rescan a project without the local server.
 

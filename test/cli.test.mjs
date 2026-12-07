@@ -28,12 +28,13 @@ function visualEvidencePaths(file) {
   };
 }
 
-function copyInstalledSkill(target) {
-  fs.cpSync(skillRoot, target, {
+function copyInstalledSkill(target, sourceRoot = skillRoot) {
+  fs.cpSync(sourceRoot, target, {
     recursive: true,
     filter(source) {
-      const rel = path.relative(skillRoot, source);
-      return !rel.split(path.sep).includes('node_modules')
+      const rel = path.relative(sourceRoot, source);
+      return !rel.startsWith('.package-negative-')
+        && !rel.split(path.sep).includes('node_modules')
         && rel !== 'test' && !rel.startsWith(`test${path.sep}`)
         // Another test creates this short-lived directory under skillRoot so
         // Ajv resolves from the checkout. Never copy a concurrently removed
@@ -109,6 +110,7 @@ test('cli: doctor reports a complete installation is ready', () => {
   assert.match(result.stdout, /\[ok\] Core template/);
   assert.match(result.stdout, /\[ok\] Example renderer/);
   assert.match(result.stdout, /\[ok\] Live preview runtime/);
+  assert.match(result.stdout, /\[ok\] Visual-check runtime/);
   assert.match(result.stdout, /\[ok\] Atomic output safety runtime/);
   assert.match(result.stdout, /\[ok\] Sidecar path naming runtime/);
   assert.match(result.stdout, /\[ok\] Finalize runtime/);
@@ -132,6 +134,24 @@ test('cli: doctor detects a missing Story container runtime', () => {
   assert.match(result.stderr, /Archify is not ready: 1 required file missing\./);
 });
 
+test('cli: doctor detects each missing visual-check runtime module exactly once', () => {
+  const installedRoot = path.join(tmp, 'missing-visual-check-dependency');
+  copyInstalledSkill(installedRoot);
+  const bin = path.join(installedRoot, 'bin');
+  const modules = fs.readdirSync(bin, { withFileTypes: true })
+    .filter(entry => entry.isFile() && /^visual-check.*\.mjs$/.test(entry.name));
+  assert.ok(modules.length > 0);
+  for (const { name } of modules) {
+    const file = path.join(bin, name);
+    fs.renameSync(file, `${file}.saved`);
+    const result = spawnSync(process.execPath, [path.join(bin, 'archify.mjs'), 'doctor'], { cwd: installedRoot, encoding: 'utf8' });
+    assert.equal(result.status, 1, name);
+    assert.match(result.stdout, /\[missing\] Visual-check runtime/, name);
+    assert.match(result.stderr, /1 required file missing\./, name);
+    fs.renameSync(`${file}.saved`, file);
+  }
+});
+
 test('cli: doctor identifies an incomplete installation', () => {
   const incompleteRoot = path.join(tmp, 'incomplete-skill');
   const incompleteBin = path.join(incompleteRoot, 'bin');
@@ -144,10 +164,43 @@ test('cli: doctor identifies an incomplete installation', () => {
   });
 
   assert.equal(result.status, 1);
+  assert.match(result.stdout, /\[missing\] CLI command modules/);
   assert.match(result.stdout, /\[missing\] Core template/);
   assert.match(result.stdout, /\[missing\] Scenario recipe guide/);
   assert.match(result.stdout, /\[missing\] workflow renderer, schema, and example/);
   assert.match(result.stderr, /Archify is not ready: \d+ required files? missing\./);
+});
+
+test('cli: doctor detects a missing CLI dependency', () => {
+  const installedRoot = path.join(tmp, 'missing-cli-dependency');
+  copyInstalledSkill(installedRoot);
+  fs.unlinkSync(path.join(installedRoot, 'bin/cli/staging.mjs'));
+  const result = spawnSync(process.execPath, [path.join(installedRoot, 'bin/archify.mjs'), 'doctor'], {
+    cwd: installedRoot,
+    encoding: 'utf8',
+  });
+
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /\[missing\] CLI command modules .*staging\.mjs/);
+  assert.match(result.stdout, /\[ok\] Core template/);
+  assert.match(result.stderr, /Archify is not ready: 1 required file missing\./);
+});
+
+test('cli: non-doctor commands report a clear reinstall hint when CLI modules are missing', () => {
+  const incompleteRoot = path.join(tmp, 'incomplete-skill-non-doctor');
+  const incompleteBin = path.join(incompleteRoot, 'bin');
+  fs.mkdirSync(incompleteBin, { recursive: true });
+  fs.copyFileSync(cli, path.join(incompleteBin, 'archify.mjs'));
+
+  const result = spawnSync(process.execPath, [path.join(incompleteBin, 'archify.mjs'), '--help'], {
+    cwd: incompleteRoot,
+    encoding: 'utf8',
+  });
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Archify installation is incomplete: missing CLI command modules/);
+  assert.match(result.stderr, /reinstall Archify/);
+  assert.doesNotMatch(result.stderr, /ERR_MODULE_NOT_FOUND\n\s+at /);
 });
 
 test('cli: doctor rejects a corrupt standalone validator', () => {
@@ -698,7 +751,7 @@ test('cli: deliver XML guard parses markup instead of scanning attribute-like te
   );
 });
 
-test('cli: preview runs from an installed skill without node_modules and exits cleanly', { timeout: 30000 }, async () => {
+test('cli: preview runs from an installed skill without node_modules and exits cleanly', { timeout: 30000 }, async (t) => {
   const installedRoot = path.join(tmp, 'installed-preview-skill');
   copyInstalledSkill(installedRoot);
   const installedCli = path.join(installedRoot, 'bin/archify.mjs');
@@ -713,6 +766,11 @@ test('cli: preview runs from an installed skill without node_modules and exits c
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe', ...(process.platform === 'win32' ? ['ipc'] : [])],
   });
+  const closed = new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
+  const forceStop = () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  };
+  t.signal.addEventListener('abort', forceStop, { once: true });
   let stdout = '';
   let stderr = '';
   child.stdout.setEncoding('utf8');
@@ -720,31 +778,37 @@ test('cli: preview runs from an installed skill without node_modules and exits c
   child.stdout.on('data', (chunk) => { stdout += chunk; });
   child.stderr.on('data', (chunk) => { stderr += chunk; });
 
-  let previewUrl;
-  const started = Date.now();
-  while (!previewUrl && Date.now() - started < 8000) {
-    previewUrl = stdout.match(/preview (http:\/\/127\.0\.0\.1:\d+\/)/)?.[1];
-    if (!previewUrl) await new Promise((resolve) => setTimeout(resolve, 40));
-  }
-  assert.ok(previewUrl, `preview URL missing; stdout=${stdout}; stderr=${stderr}`);
+  try {
+    let previewUrl;
+    const started = Date.now();
+    while (!previewUrl && Date.now() - started < 8000) {
+      previewUrl = stdout.match(/preview (http:\/\/127\.0\.0\.1:\d+\/)/)?.[1];
+      if (!previewUrl) await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    assert.ok(previewUrl, `preview URL missing; stdout=${stdout}; stderr=${stderr}`);
 
-  let state;
-  while (Date.now() - started < 15000) {
-    state = await fetch(new URL('/state', previewUrl)).then((response) => response.json());
-    if (state.status === 'verified') break;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  assert.equal(state?.status, 'verified', `preview did not verify; stdout=${stdout}; stderr=${stderr}`);
-  assert.equal(state.revision, 1);
-  assert.equal(fs.existsSync(output), true);
+    let state;
+    while (Date.now() - started < 15000) {
+      state = await fetch(new URL('/state', previewUrl)).then((response) => response.json());
+      if (state.status === 'verified') break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(state?.status, 'verified', `preview did not verify; stdout=${stdout}; stderr=${stderr}`);
+    assert.equal(state.revision, 1);
+    assert.equal(fs.existsSync(output), true);
 
-  if (process.platform === 'win32') child.send('stop');
-  else child.kill('SIGTERM');
-  const exit = await new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
-  assert.deepEqual(exit, { code: 0, signal: null });
-  assert.match(stdout, /stopping preview/);
-  await assert.rejects(fetch(previewUrl));
-  assert.deepEqual(fs.readdirSync(path.dirname(output)).filter((name) => name.startsWith('.archify-preview-')), []);
+    if (process.platform === 'win32') child.send('stop');
+    else child.kill('SIGTERM');
+    const exit = await closed;
+    assert.deepEqual(exit, { code: 0, signal: null });
+    assert.match(stdout, /stopping preview/);
+    await assert.rejects(fetch(previewUrl));
+    assert.deepEqual(fs.readdirSync(path.dirname(output)).filter((name) => name.startsWith('.archify-preview-')), []);
+  } finally {
+    t.signal.removeEventListener('abort', forceStop);
+    forceStop();
+    await closed;
+  }
 });
 
 test('cli: deliver preserves the previous artifact when the final check fails', () => {
@@ -778,6 +842,20 @@ test('cli: deliver preserves the previous artifact when the final check fails', 
     fs.readdirSync(path.dirname(out)).filter((name) => name.includes('.archify-delivery-')),
     [],
   );
+
+  fs.writeFileSync(
+    templatePath,
+    template.replace('</body>', `\n<select>${'<selectedcontent></selectedcontent>'.repeat(101)}<option>${'<span>x</span>'.repeat(1000)}</option></select>\n</body>`),
+  );
+  const budgetResult = spawnSync(process.execPath, [installedCli, 'deliver', 'architecture', input, out, '--json'], {
+    cwd: installedRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(budgetResult.status, 1);
+  const budgetFailure = JSON.parse(budgetResult.stdout);
+  assert.equal(budgetFailure.diagnostics[0].code, 'artifact/dom-budget');
+  assert.ok(Number.isInteger(budgetFailure.diagnostics[0].subject.line));
+  assert.ok(budgetFailure.diagnostics[0].supportedFixes.length > 0);
 });
 
 test('cli: deliver reports an output-limit failure distinctly and preserves the previous artifact', () => {
@@ -995,6 +1073,20 @@ await import(${JSON.stringify(pathToFileURL(cli).href)});
   });
 }
 
+test('cli: check reads a relative artifact named -h', () => {
+  const artifact = path.join(tmp, '-h');
+  const html = '<!doctype html><html><body><svg viewBox="0 0 240 154"></svg></body></html>';
+  fs.writeFileSync(artifact, html);
+
+  const result = run(['check', '-h', '--json'], { cwd: tmp });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  const receipt = JSON.parse(result.stdout);
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.file, fs.realpathSync(artifact));
+  assert.deepEqual(receipt.artifact, { sha256: sha256(artifact), bytes: Buffer.byteLength(html) });
+});
+
 test('cli: check reports an output-limit failure with a classified receipt', () => {
   const input = path.join(skillRoot, 'examples/web-app.architecture.json');
   const artifact = path.join(tmp, 'check-output-limit.html');
@@ -1141,6 +1233,135 @@ test('cli: finalize captures a near-limit check receipt with provenance after de
   assert.equal(full.stages.check.status, 'pass');
   assert.equal(full.stages.check.receipt.provenance, 'current');
   assert.equal(fs.existsSync(out), true, 'verified delivery remains available');
+});
+
+test('cli: deliver binds successful checker receipts to passing checks and candidate bytes', () => {
+  const previousInput = path.join(skillRoot, 'examples/agent-tool-call.workflow.json');
+  const dir = fs.mkdtempSync(path.join(tmp, 'checker-binding-'));
+  const input = path.join(dir, 'candidate.workflow.json');
+  const output = path.join(dir, 'delivered.html');
+  const delivered = run(['deliver', 'workflow', previousInput, output, '--json', '--no-update-notice']);
+  assert.equal(delivered.status, 0, delivered.stdout + delivered.stderr);
+  const previous = fs.readFileSync(output);
+  const previousIdentity = JSON.parse(delivered.stdout).artifact;
+  const document = JSON.parse(fs.readFileSync(previousInput, 'utf8'));
+  document.meta.title = 'Updated workflow candidate';
+  fs.writeFileSync(input, JSON.stringify(document));
+
+  const faults = [
+    ['missing-warning-issues', 'composition-warnings', 'composition.issues', (receipt) => {
+      receipt.composition.summary.warnings = 1;
+      delete receipt.composition.issues;
+    }],
+    ['non-array-warning-issues', 'composition-warnings', 'composition.issues', (receipt) => {
+      receipt.composition.summary.warnings = 1;
+      receipt.composition.issues = {};
+    }],
+    ['invalid-warning-entry', 'composition-warnings', 'composition.issues', (receipt) => {
+      receipt.composition.summary.warnings = 1;
+      receipt.composition.issues = [null];
+    }],
+    ['negative-warning-count', 'composition-warnings', 'composition.summary.warnings', (receipt) => {
+      receipt.composition.summary.warnings = -1;
+    }],
+    ['unsafe-warning-count', 'composition-warnings', 'composition.summary.warnings', (receipt) => {
+      receipt.composition.summary.warnings = Number.MAX_SAFE_INTEGER + 1;
+    }],
+    ['overall-verdict', 'verdict', 'ok', (receipt) => { receipt.ok = false; }],
+    ['missing-checks', 'checks', 'checks', (receipt) => { delete receipt.checks; }],
+    ['empty-checks', 'checks', 'checks', (receipt) => { receipt.checks = []; }],
+    ['failed-check', 'failed-check', 'checks[0].ok', (receipt) => {
+      receipt.checks[0] = { name: 'injected-check', ok: false };
+    }],
+    ['composition-status', 'composition', 'composition.status', (receipt) => { receipt.composition.status = 'fail'; }],
+    ['composition-profile', 'composition', 'composition.profile', (receipt) => { receipt.composition.profile = ''; }],
+    ['composition-errors', 'composition', 'composition.summary.errors', (receipt) => { receipt.composition.summary.errors = 1; }],
+    ['stale-hash', 'artifact-identity', 'artifact.sha256', (receipt) => { receipt.artifact.sha256 = '0'.repeat(64); }],
+    ['wrong-byte-count', 'artifact-identity', 'artifact.bytes', (receipt) => { receipt.artifact.bytes++; }],
+  ];
+  const withWarning = (receipt) => {
+    receipt.composition.summary.warnings++;
+    receipt.composition.issues.push({ severity: 'warning', message: 'Advisory warning in checker receipt' });
+  };
+  const wrapper = path.join(dir, 'checker-binding.mjs');
+  fs.writeFileSync(wrapper, `
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+const mutations = new Map([
+  ${[...faults.map(([name, , , mutate]) => [name, mutate]), ['warning', withWarning]]
+    .map(([name, mutate]) => `[${JSON.stringify(name)}, ${mutate}]`).join(',\n  ')}
+]);
+const original = childProcess.spawnSync;
+childProcess.spawnSync = (executable, args, options) => {
+  const result = original(executable, args, options);
+  if (result.status === 0 && String(args[0]).endsWith('check-render-output.mjs')) {
+    const receipt = JSON.parse(result.stdout);
+    mutations.get(process.env.ARCHIFY_TEST_CHECKER_MUTATION)(receipt);
+    result.stdout = JSON.stringify(receipt);
+  }
+  return result;
+};
+syncBuiltinESMExports();
+process.argv = [process.execPath, ${JSON.stringify(cli)}, 'deliver', 'workflow', ${JSON.stringify(input)}, process.argv[2], '--json', '--no-update-notice'];
+await import(${JSON.stringify(pathToFileURL(cli).href)});
+`);
+  const deliverWithMutation = (name, target = output) => spawnSync(process.execPath, [wrapper, target], {
+    cwd: skillRoot,
+    encoding: 'utf8',
+    env: { ...process.env, ARCHIFY_TEST_CHECKER_MUTATION: name },
+  });
+  const artifactMismatches = [];
+  const hasPendingJournal = () => fs.readdirSync(dir).some(file => file.endsWith('.delivery-pending.json'));
+  for (const [name, reason, field] of faults) {
+    const result = deliverWithMutation(name);
+    assert.equal(result.status, 1, name + ': ' + result.stdout + result.stderr);
+    const receipt = JSON.parse(result.stdout);
+    assert.equal(receipt.ok, false, name);
+    assert.equal(receipt.stage, 'check', name);
+    const [diagnostic] = receipt.diagnostics;
+    assert.equal(diagnostic.code, 'delivery/receipt-invalid', name);
+    const evidence = diagnostic.evidence;
+    assert.equal(evidence.reason, reason, name);
+    assert.equal(evidence.field, field, name);
+    if (reason === 'artifact-identity') {
+      artifactMismatches.push(evidence);
+    } else {
+      assert.deepEqual(evidence, {
+        reason, field,
+        ...(reason === 'failed-check' ? { failedCheck: { name: 'injected-check', ok: false } } : {}),
+      }, name);
+    }
+    const provenance = JSON.parse(fs.readFileSync(deliveryProvenancePath(output), 'utf8'));
+    assert.equal(provenance.status, 'failed', name);
+    assert.equal(provenance.stage, 'check', name);
+    assert.equal(provenance.receiptId, receipt.receiptId, name);
+    assert.deepEqual(provenance.artifact, previousIdentity, name);
+    assert.deepEqual(fs.readFileSync(output), previous, name);
+    assert.equal(hasPendingJournal(), false, name);
+  }
+  const checked = run(['check', output, '--require-provenance']);
+  assert.equal(checked.status, 1, checked.stdout + checked.stderr);
+  assert.equal(JSON.parse(checked.stdout).diagnostics[0].code, 'delivery/provenance-failed');
+
+  const freshOutput = path.join(dir, 'first-delivery.html');
+  const firstFailure = deliverWithMutation('missing-warning-issues', freshOutput);
+  assert.equal(firstFailure.status, 1, firstFailure.stdout + firstFailure.stderr);
+  assert.equal(JSON.parse(firstFailure.stdout).diagnostics[0].code, 'delivery/receipt-invalid');
+  assert.equal(fs.existsSync(freshOutput), false);
+  assert.equal(fs.existsSync(deliveryProvenancePath(freshOutput)), false);
+  assert.equal(hasPendingJournal(), false);
+
+  const warning = deliverWithMutation('warning');
+  assert.equal(warning.status, 0, warning.stdout + warning.stderr);
+  const receipt = JSON.parse(warning.stdout);
+  assert.ok(receipt.validation.warnings > 0);
+  assert.deepEqual(receipt.artifact, { sha256: sha256(output), bytes: fs.statSync(output).size });
+  assert.notEqual(receipt.artifact.sha256, previousIdentity.sha256);
+  assert.deepEqual(artifactMismatches.map(({ reported, actual }) => [reported, actual]), [
+    [{ ...receipt.artifact, sha256: '0'.repeat(64) }, receipt.artifact],
+    [{ ...receipt.artifact, bytes: receipt.artifact.bytes + 1 }, receipt.artifact],
+  ]);
+  assert.equal(JSON.parse(fs.readFileSync(deliveryProvenancePath(output), 'utf8')).status, 'current');
 });
 
 test('cli: deliver reports renderer failure as json and preserves the previous artifact', () => {
@@ -1603,6 +1824,36 @@ test('cli: validate emits structured json without keeping html output', () => {
   assert.deepEqual(new Set(fs.readdirSync(tmp)), before);
 });
 
+test('cli: validation and delivery retain successful Workflow compiler warnings', t => {
+  const dir = fs.mkdtempSync(path.join(tmp, 'workflow-warnings-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [scene, groups] of [
+    ['release-delivery', ['Blocking checks']],
+    ['incident-response', ['Incident command', 'If impact persists']],
+  ]) {
+    const input = path.join(skillRoot, 'examples', `${scene}.workflow.json`);
+    const validated = run(['validate', 'workflow', input, '--json']);
+    const output = path.join(dir, `${scene}.html`);
+    const delivered = run(['deliver', 'workflow', input, output, '--no-update-notice', '--json']);
+    assert.equal(validated.status, 0, validated.stderr || validated.stdout);
+    assert.equal(delivered.status, 0, delivered.stderr || delivered.stdout);
+    const validation = JSON.parse(validated.stdout);
+    const delivery = JSON.parse(delivered.stdout);
+    assert.equal(validation.ok, true);
+    assert.equal(delivery.ok, true);
+    const captionWarnings = ({ diagnostics = [] }) => diagnostics.filter(entry => entry.code === 'workflow/group-caption-obscured');
+    const warnings = captionWarnings(validation);
+    assert.deepEqual(warnings.map(({ subject }) => subject.label).sort(), groups.sort());
+    assert.ok(warnings.every(entry => entry.severity === 'warning'));
+    assert.deepEqual(captionWarnings(delivery), warnings);
+
+    const renderedPath = path.join(dir, `${scene}-direct.html`);
+    const rendered = run(['render', 'workflow', input, renderedPath]);
+    assert.equal(rendered.status, 0, rendered.stderr || rendered.stdout);
+    assert.ok(fs.readFileSync(output).equals(fs.readFileSync(renderedPath)), scene);
+  }
+});
+
 test('cli: validate JSON exposes only the primary v1 column-capacity diagnostic', () => {
   const input = path.join(tmp, 'pinned-column-capacity.workflow.json');
   fs.writeFileSync(input, `${JSON.stringify({
@@ -1752,6 +2003,145 @@ test('cli: validate --layout-json keeps one contract across all native diagram t
   }
 });
 
+test('cli: validate --json --with-layout returns the verdict and the --layout-json report together for every native type', () => {
+  const examples = {
+    architecture: 'web-app.architecture.json',
+    workflow: 'agent-tool-call.workflow.json',
+    sequence: 'cache-miss-request.sequence.json',
+    dataflow: 'event-stream.dataflow.json',
+    lifecycle: 'agent-run.lifecycle.json',
+    erd: 'orders.erd.json',
+    class: 'payments.class.json',
+    tree: 'payment-platform.tree.json',
+    timeline: 'payment-incident.timeline.json',
+    waterfall: 'checkout-request.waterfall.json',
+  };
+  // validate owns its working directory under os.tmpdir(); point that at an
+  // empty directory so a leaked layout report or artifact is observable.
+  const validateTemp = fs.mkdtempSync(path.join(tmp, 'with-layout-temp-'));
+  const env = { ...process.env, TMPDIR: validateTemp, TMP: validateTemp, TEMP: validateTemp };
+  for (const [type, file] of Object.entries(examples)) {
+    const input = path.join(skillRoot, 'examples', file);
+    const combined = run(['validate', type, input, '--json', '--with-layout'], { env });
+    assert.equal(combined.status, 0, `${type}: ${combined.stderr || combined.stdout}`);
+    const { layout, ...verdict } = JSON.parse(combined.stdout);
+    const separate = run(['validate', type, input, '--layout-json']);
+    assert.equal(separate.status, 0, `${type}: ${separate.stderr || separate.stdout}`);
+    assert.deepEqual(layout, JSON.parse(separate.stdout), `${type}: layout must match --layout-json`);
+    if (type === 'architecture') {
+      const plain = run(['validate', type, input, '--json']);
+      assert.equal(plain.status, 0, plain.stderr);
+      assert.deepEqual(verdict, JSON.parse(plain.stdout), 'the verdict must match validate --json');
+    } else {
+      assert.equal(verdict.ok, true, type);
+      assert.equal(verdict.nextAction.command, 'finalize', type);
+    }
+    assert.deepEqual(fs.readdirSync(validateTemp), [], `${type}: validate must remove its working directory`);
+  }
+});
+
+test('cli: --with-layout is the only way to request a layout report through the CLI environment', () => {
+  const input = path.join(skillRoot, 'examples/agent-tool-call.workflow.json');
+  const callerReport = path.join(tmp, 'caller-layout-report.json');
+  const env = { ...process.env, ARCHIFY_LAYOUT_REPORT_PATH: callerReport };
+  const plain = run(['validate', 'workflow', input, '--json'], { env });
+  assert.equal(plain.status, 0, plain.stderr || plain.stdout);
+  assert.equal(JSON.parse(plain.stdout).layout, undefined);
+  assert.equal(fs.existsSync(callerReport), false);
+
+  const combined = run(['validate', 'workflow', input, '--json', '--with-layout'], { env });
+  assert.equal(combined.status, 0, combined.stderr || combined.stdout);
+  assert.equal(JSON.parse(combined.stdout).layout.diagram_type, 'workflow');
+  assert.equal(fs.existsSync(callerReport), false);
+
+  fs.writeFileSync(callerReport, 'caller-owned file');
+  const rendered = run(['render', 'workflow', input, path.join(tmp, 'ambient-layout-report.html')], { env });
+  assert.equal(rendered.status, 0, rendered.stderr || rendered.stdout);
+  assert.equal(fs.readFileSync(callerReport, 'utf8'), 'caller-owned file');
+});
+
+test('cli: validate --with-layout starts the renderer and checker once and rejects missing or invalid layout reports', () => {
+  const input = path.join(skillRoot, 'examples/agent-tool-call.workflow.json');
+  const validateTemp = fs.mkdtempSync(path.join(tmp, 'with-layout-failure-temp-'));
+  const env = { ...process.env, TMPDIR: validateTemp, TMP: validateTemp, TEMP: validateTemp };
+  const wrapper = path.join(tmp, 'validate-with-layout-spawns.mjs');
+  const log = path.join(tmp, 'validate-with-layout-spawns.log');
+  fs.writeFileSync(wrapper, `
+import childProcess from 'node:child_process';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const original = childProcess.spawnSync;
+childProcess.spawnSync = (executable, childArgs, options) => {
+  fs.appendFileSync(${JSON.stringify(log)}, String(childArgs?.[0]) + '\\n');
+  const result = original(executable, childArgs, options);
+  const reportPath = options?.env?.ARCHIFY_LAYOUT_REPORT_PATH;
+  if (result.status === 0 && reportPath) {
+    switch (process.env.LAYOUT_REPORT_FAULT) {
+      case 'missing': fs.unlinkSync(reportPath); break;
+      case 'unreadable':
+        fs.unlinkSync(reportPath);
+        fs.mkdirSync(reportPath);
+        break;
+      case 'malformed': fs.writeFileSync(reportPath, '{'); break;
+      case 'wrong-shape': fs.writeFileSync(reportPath, 'null'); break;
+    }
+  }
+  return result;
+};
+syncBuiltinESMExports();
+process.argv = [process.execPath, ${JSON.stringify(cli)}, 'validate', 'workflow', ${JSON.stringify(input)}, '--json', '--with-layout'];
+await import(${JSON.stringify(pathToFileURL(cli).href)});
+`);
+  const passing = spawnSync(process.execPath, [wrapper], { cwd: skillRoot, encoding: 'utf8', env });
+  assert.equal(passing.status, 0, passing.stderr || passing.stdout);
+  assert.equal(JSON.parse(passing.stdout).layout.diagram_type, 'workflow');
+  const children = fs.readFileSync(log, 'utf8').trim().split('\n').map((entry) => path.basename(entry));
+  assert.deepEqual(children, ['render-workflow.mjs', 'check-render-output.mjs']);
+
+  for (const fault of ['missing', 'unreadable', 'malformed', 'wrong-shape']) {
+    const failed = spawnSync(process.execPath, [wrapper], {
+      cwd: skillRoot, encoding: 'utf8', env: { ...env, LAYOUT_REPORT_FAULT: fault },
+    });
+    assert.equal(failed.status, 1, `${fault}: ${failed.stderr || failed.stdout}`);
+    const receipt = JSON.parse(failed.stdout);
+    assert.equal(receipt.ok, false);
+    assert.equal(receipt.stage, 'render');
+    assert.equal(receipt.diagnostics[0].code, 'validate/layout-report-unavailable');
+    assert.equal(receipt.layout, undefined);
+    assert.deepEqual(fs.readdirSync(validateTemp), [], `${fault}: validate must remove its working directory`);
+  }
+
+  const gateEnv = { ...env, ARCHIFY_CHECK_MAX_BUFFER: '1024' };
+  const plain = run(['validate', 'workflow', input, '--json'], { env: gateEnv });
+  const combined = run(['validate', 'workflow', input, '--json', '--with-layout'], { env: gateEnv });
+  assert.equal(plain.status, 1, plain.stderr || plain.stdout);
+  assert.equal(JSON.parse(plain.stdout).stage, 'check');
+  assert.equal(combined.status, plain.status, combined.stderr || combined.stdout);
+  assert.equal(combined.stdout, plain.stdout);
+  assert.deepEqual(fs.readdirSync(validateTemp), [], 'a failed check must leave no temporary files');
+});
+
+test('cli: validate --with-layout requires --json, excludes --layout-json and explainer, and keeps failure receipts', () => {
+  const input = path.join(skillRoot, 'examples/agent-tool-call.workflow.json');
+  for (const [args, pattern] of [
+    [['validate', 'workflow', input, '--with-layout'], /--with-layout requires --json/],
+    [['validate', 'workflow', input, '--json', '--with-layout', '--layout-json'], /cannot be combined with --layout-json/],
+    [['validate', 'explainer', path.join(skillRoot, 'examples/delivery.explainer.json'), '--json', '--with-layout'], /explainer has no layout report/],
+  ]) {
+    const result = run(args);
+    assert.equal(result.status, 2, `${args.join(' ')}\n${result.stderr}\n${result.stdout}`);
+    assert.match(`${result.stdout}${result.stderr}`, pattern);
+  }
+
+  const invalid = path.join(tmp, 'with-layout-invalid.workflow.json');
+  fs.writeFileSync(invalid, JSON.stringify({ ...JSON.parse(fs.readFileSync(input, 'utf8')), nodes: [] }));
+  const expected = run(['validate', 'workflow', invalid, '--json']);
+  const result = run(['validate', 'workflow', invalid, '--json', '--with-layout']);
+  assert.notEqual(expected.status, 0, 'fixture must fail validation');
+  assert.equal(result.status, expected.status, result.stderr || result.stdout);
+  assert.deepEqual(JSON.parse(result.stdout), JSON.parse(expected.stdout));
+});
+
 test('cli: validate, deliver, and inspect keep argument failures machine-readable with --json', () => {
   const workflow = path.join(skillRoot, 'examples/agent-tool-call.workflow.json');
   const architecture = path.join(skillRoot, 'examples/web-app.architecture.json');
@@ -1883,6 +2273,82 @@ test('cli: validate, deliver, and inspect keep argument failures machine-readabl
   }
 });
 
+test('cli: compare argument failures return a JSON receipt or a human error', () => {
+  const cases = [
+    {
+      args: ['architecture'],
+      code: 'cli/usage',
+      hint: /compare architecture/i,
+      fixHint: /compare architecture/i,
+    },
+    {
+      args: ['architecture', 'a.json', 'b.json', 'out.html', 'extra.html'],
+      code: 'cli/usage',
+      hint: /compare architecture/i,
+      fixHint: /compare architecture/i,
+    },
+    {
+      args: ['workflow', 'a.json', 'b.json'],
+      code: 'cli/unsupported-option',
+      subject: { type: 'workflow' },
+      hint: /architecture/i,
+      fixHint: /compare architecture/i,
+    },
+    ...['--receipt', '--receipt='].map(arg => ({
+      args: [arg],
+      code: 'cli/missing-option-value',
+      option: '--receipt',
+      hint: /--receipt/,
+      fixHint: /--receipt/,
+    })),
+    {
+      args: ['--bogus'],
+      code: 'cli/unknown-option',
+      option: '--bogus',
+      hint: /--bogus/,
+      fixHint: /unknown option/i,
+    },
+    {
+      args: ['--quality', 'bogus'],
+      code: 'cli/invalid-option-value',
+      option: '--quality',
+      hint: /bogus/,
+      fixHint: /standard|showcase/i,
+    },
+    {
+      args: ['--repo-root'],
+      code: 'cli/missing-option-value',
+      option: '--repo-root',
+      hint: /--repo-root/,
+      fixHint: /--repo-root|repository/i,
+    },
+  ];
+  for (const { args, code, option, subject, hint, fixHint } of cases) {
+    const result = run(['compare', ...args, '--json']);
+    assert.equal(result.status, 2, `${args.join(' ')}: ${result.stderr || result.stdout}`);
+    assert.equal(result.stderr, '');
+    const receipt = JSON.parse(result.stdout);
+    assert.equal(receipt.schemaVersion, 1);
+    assert.equal(receipt.ok, false);
+    assert.equal(receipt.command, 'compare');
+    assert.equal(receipt.stage, 'arguments');
+    assert.equal(receipt.diagnostics.length, 1);
+    const [issue] = receipt.diagnostics;
+    assert.equal(receipt.error, issue.message);
+    assert.match(issue.message, hint);
+    assert.equal(issue.code, code);
+    assert.equal(issue.severity, 'error');
+    assert.deepEqual(issue.subject, subject ? { command: 'compare', ...subject } : option ? { command: 'compare', option } : { command: 'compare' });
+    assert.ok(issue.supportedFixes.some(fix => fixHint.test(fix)), JSON.stringify(issue.supportedFixes));
+    if (option === '--quality') assert.equal(issue.evidence.value, 'bogus');
+
+    const human = run(['compare', ...args]);
+    assert.equal(human.status, 2, human.stderr);
+    assert.equal(human.stdout, '');
+    assert.match(human.stderr, hint);
+  }
+});
+
 test('cli: inspect argument failures exit 2 with a clean, truthful diagnostic', () => {
   const architecture = path.join(skillRoot, 'examples/web-app.architecture.json');
 
@@ -2000,4 +2466,24 @@ test('render rejects an extra positional argument', () => {
 
   assert.notEqual(result.status, 0);
   assert.deepEqual(fs.readdirSync(dir), ['spec.json']);
+});
+
+
+test('installed Skill copy excludes concurrent package-test markers and nested dependencies', () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'archify-copy-marker-'));
+  const source = path.join(out, 'source');
+  const marker = '.package-negative-fixture.txt';
+  const nested = path.join(source, 'modules', 'code-analysis', 'node_modules', 'example');
+  try {
+    fs.mkdirSync(nested, { recursive: true });
+    fs.writeFileSync(path.join(source, marker), 'temporary fixture');
+    fs.writeFileSync(path.join(source, 'keep.txt'), 'runtime');
+    fs.writeFileSync(path.join(nested, 'dependency.txt'), 'dependency');
+    copyInstalledSkill(path.join(out, 'skill'), source);
+    assert.equal(fs.readFileSync(path.join(out, 'skill', 'keep.txt'), 'utf8'), 'runtime');
+    assert.equal(fs.existsSync(path.join(out, 'skill', marker)), false);
+    assert.equal(fs.existsSync(path.join(out, 'skill', 'modules', 'code-analysis', 'node_modules')), false);
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
 });

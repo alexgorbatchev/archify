@@ -2,17 +2,17 @@
   "schemaVersion": 1,
   "skillId": "archify",
   "channel": "stable",
-  "version": "3.3.1",
-  "publishedAt": "2026-11-24T14:01:27Z",
+  "version": "3.3.4",
+  "publishedAt": "2026-12-01T14:11:07Z",
   "source": {
     "repository": "https://github.com/tt-a1i/archify",
-    "ref": "v3.3.1",
-    "treeSha": "193c697e93622c9a306567d0d84c7b23a15f2e24"
+    "ref": "v3.3.4",
+    "treeSha": "17e3b5bf3bbccad96e2baf9c71791b02e8ca1734"
   },
   "artifact": {
-    "sha256": "b92b4d55446966fd74e5338a45d6de9a7a1b194420cd5eb14d2cdc39f1053b80"
+    "sha256": "5fe3dc8ea44ba520fb85bdd7ab7f0ceff6ee8c8957eef91d6540dc947d8c5f99"
   },
-  "summary": "Polishes automatic Architecture layout, spine labels, crossing reduction, and Classic styling, and deduplicates cited Explainer files.",
-  "releaseNotes": "https://github.com/tt-a1i/archify/releases/tag/v3.3.1",
+  "summary": "Defaults Explainer to lightweight offer mode with opt-in proactive and opt-out on-demand, and links contributor card replies to archify.si.",
+  "releaseNotes": "https://github.com/tt-a1i/archify/releases/tag/v3.3.4",
   "severity": "normal"
 }

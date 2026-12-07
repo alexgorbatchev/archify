@@ -553,6 +553,7 @@ const fullSuites = [
   'test/repository-evidence-replacement.test.mjs',
   'test/renderer-atomic-write.test.mjs',
   'test/atomic-output-recovery.test.mjs',
+  'test/package-archive.test.mjs',
 ];
 
 const portabilitySuites = [

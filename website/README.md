@@ -10,7 +10,14 @@ Use Node.js 22.12 or newer (CI uses Node 22).
 cd website
 pnpm install --frozen-lockfile
 pnpm run dev
-# Open the printed local URL with /archify/ appended.
+```
+
+For the default GitHub Pages target, open `http://localhost:4321/archify/`.
+If Astro reports a different port, use that port with the same `/archify/` path.
+
+Run the checks from `website/` in another terminal or after stopping the dev server.
+
+```sh
 pnpm run check
 pnpm run build
 pnpm test
@@ -75,6 +82,14 @@ Cut over in this order:
 
 For rollback, disable the Cloudflare deployment variable and roll back to the last verified Pages deployment; keep the old GitHub site available. Record DNS before any cutover so changes can be reversed deliberately. Removing a project is not a rollback: first detach custom domains and their DNS records to avoid dangling destinations.
 
+### Retiring GitHub Pages
+
+The update manifest moved first: new Skill versions poll `https://archify.si/skill-updates/archify/stable.json`, while already-published versions still poll `https://tt-a1i.github.io/archify/skill-updates/archify/stable.json`. Retire GitHub Pages in this order:
+
+1. Keep the current Pages build and `docs/skill-updates/archify/stable.json` publication unchanged during the manifest URL cutover.
+2. After enough users have upgraded, reduce Pages to only the update manifest and redirects to `archify.si`; keep the manifest available for older installed Skills.
+3. Once old Skills no longer need the manifest, remove the GitHub Pages build target and `deploy-pages` workflow.
+
 The migration visual receipt is in `test/evidence/visual-parity.json`. Full-page comparisons use identical browser/viewports and wait for fonts. Animation is frozen and iframe pixels are hidden in both versions; iframe files are instead verified byte-for-byte, and unmasked pages are inspected separately.
 
 ## Search and AI discovery
@@ -128,3 +143,20 @@ install counts or audit links will be combined with that listing.
 No new server, installer, manually maintained Skill copy, or npm package is
 required. Roll back the complete website deployment to roll back the index and
 its archive together. Keep the existing GitHub source available as a fallback.
+
+## Contributor cards
+
+`/c/<login>` and `/zh/c/<login>` give every external contributor a flippable, shareable card, and `/contributors` lists them all. The pages, sitemap entries and Cloudflare checks are generated from the committed `src/data/contributors.json`; each card's social preview is `public/assets/contributors/<login>.jpg`. The build never calls GitHub.
+
+Refresh both after merging contributor PRs (needs an authenticated `gh`, release tags and Chrome; set `ARCHIFY_CHROME` if it is not found):
+
+```sh
+git fetch origin --tags
+cd website
+node scripts/refresh-contributors.mjs --images
+git add src/data/contributors.json public/assets/contributors
+```
+
+The data covers merged PRs to `tt-a1i/archify` by anyone except the maintainer and bot accounts. Contributors are matched by GitHub account id, so card numbers and card URLs never change, even after a username change (the card then shows the new name). New contributors are numbered after everyone else in order of their first merge; if a newcomer's username is a slug another account already published, the refresh stops for a maintainer decision. A card's title comes from the module its contributor changed most (`scripts/refresh-contributors.mjs` documents the weighting), and `src/data/contributor-card.mjs` owns the card faces.
+
+The same refresh writes the maintainer's card as `author` (No. 0000, homepage only, no card page). Its PR count and modules use the same classification; its release facts describe the project (first stable tag, number of stable tags, first commit), because the project predates merged PRs. The homepage band shows it on top of two contributor cards, and its search form submits to `/contributors?q=<login>`.

@@ -2,7 +2,7 @@
   "ts": {
     "fixture": "ts-basic",
     "revision": 30,
-    "digest": "8d705b8b1e62fc1ed438c9c55f5a706be62780554ff5b9f08384cce558eaafed"
+    "digest": "fd841488e23efa90944aff1087491986903d68cbdba40b0ef4f5a70f07a1fd10"
   },
   "py": {
     "fixture": "py-basic",

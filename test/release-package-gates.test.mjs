@@ -1805,7 +1805,9 @@ test('CI and tagged releases keep real Windows paths on both Nodes and detailed 
     const job = workflowJob(workflow, 'windows-test-portability');
     assert.match(job, /runs-on:\s*windows-latest/);
     if (label !== 'CI') assert.match(job, /node-version:\s*\[22, 24\]/);
-    assert.match(job, /node-version:\s*\$\{\{ matrix\.node-version \}\}/);
+    const archiveLane = label === 'CI' ? "matrix.profile == '--controlled'" : 'matrix.node-version == 22';
+    assert.ok(job.includes(`node-version: \${{ ${archiveLane} && '22.23.4' || matrix.node-version }}`),
+      `${label} must use canonical archive zlib in its archive-building lane`);
     assert.match(job, /pnpm install --frozen-lockfile --ignore-scripts/);
     assert.match(job, /node scripts\/run-windows-path-tests\.mjs/);
     assert.ok(job.includes(label === 'CI' ? '${{ matrix.profile }}' : "matrix.node-version == 24 && '--smoke' || ''"),

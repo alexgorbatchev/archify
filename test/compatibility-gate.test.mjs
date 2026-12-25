@@ -8,6 +8,7 @@ import { classifyPaths } from '../scripts/ci-scope.mjs';
 const manifest = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const ci = parse(fs.readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8'));
 const release = parse(fs.readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8'));
+const dsh = parse(fs.readFileSync(new URL('../.github/workflows/dsh.yml', import.meta.url), 'utf8'));
 
 test('default and compatibility share the real public CLI core while full discovers every suite', () => {
   assert.equal(manifest.scripts.test, 'pnpm run test:core');
@@ -53,13 +54,21 @@ test('all maintained Node check names remain and publication uses exhaustive ver
   const boundaries = packages.steps.find(step => step.name === 'Compare official engines at supported version boundaries');
   assert.equal(boundaries.if, "needs.scope.outputs.scope == 'full' && runner.os == 'Linux'");
   assert.match(boundaries.run, /for version in 5\.6\.3 6\.0\.3/);
-  assert.ok(canonical.steps.some(step => step.with?.['node-version'] === 22));
+  const canonicalVersion = '22.23.4';
+  const archiveJobs = [
+    canonical, ci.jobs['full-regression'], ci.jobs['zip-freshness'],
+    ci.jobs['published-update-manifest'], release.jobs.release,
+    dsh.jobs['distribution-acceptance'], dsh.jobs['adapter-release'],
+  ];
+  for (const job of archiveJobs) {
+    const setup = job.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
+    assert.equal(setup?.with['node-version'], canonicalVersion);
+  }
   const full = ci.jobs['full-regression'];
   assert.equal(full.if, "needs.scope.outputs.scope == 'full'");
   assert.equal(full.strategy['fail-fast'], false);
   assert.deepEqual(full.strategy.matrix.shard, [1, 2, 3, 4]);
   assert.deepEqual(full.strategy.matrix.include.map(lane => lane['module-shard']), [1, 2]);
-  assert.ok(full.steps.some(step => step.with?.['node-version'] === 22));
   const rootSuite = full.steps.find(step => step.run === 'node scripts/run-tests.mjs --shard=${{ matrix.shard }}/4');
   assert.equal(rootSuite?.if, '!matrix.module-shard');
   const generated = full.steps.find(step => step.run === 'pnpm run test:generated');

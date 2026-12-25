@@ -37,7 +37,11 @@ const cases = {
 };
 
 function run(...args) {
-  return spawnSync(process.execPath, [path.join(skillRoot, 'bin/archify.mjs'), ...args], { encoding: 'utf8' });
+  return spawnSync(process.execPath, [path.join(skillRoot, 'bin/archify.mjs'), ...args], {
+    encoding: 'utf8',
+    // Geometry comparisons must be independent of live release notices.
+    env: { ...process.env, ARCHIFY_UPDATE_CHECK_DISABLED: '1' },
+  });
 }
 function orthogonalCheck(result) {
   return JSON.parse(result.stdout).checks.find((check) => check.name === 'orthogonal_arrows');

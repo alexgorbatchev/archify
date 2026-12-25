@@ -1542,7 +1542,7 @@ licenses; we recommend you read them, as their terms may differ from the
 terms above.
 
 ==============================================================================
-typescript@5.9.3 (Apache-2.0)
+typescript@6.0.3 (Apache-2.0)
 ==============================================================================
 
 Apache License

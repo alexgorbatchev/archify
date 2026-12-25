@@ -193,6 +193,30 @@ fn parameter(B { inner }: B) { inner.run(); }
  assert.ok(methods.every(call=>call.resolution==='unresolved'&&!call.target));
 });
 
+test('Rust guarded match arms resolve methods on the variant payload', t => {
+ const root = fixture(t, {'src/lib.rs': `struct Entry;
+impl Entry { fn ready(&self) -> bool { true } fn run(&self) {} }
+enum Choice { Selected(Entry), Idle }
+impl Choice {
+ fn handle(&self) {
+  match self {
+   Choice::Selected(entry) if entry.ready() => entry.run(),
+   _ => {}
+  }
+ }
+}
+`});
+ const facts = capture(root);
+ assert.deepEqual(schemaErrors('raw-facts', facts), []);
+ const guardAndBody = calls(facts, 'src/lib.rs')
+  .filter(call => call.line === 7)
+  .map(call => [call.target?.name, call.resolution]);
+ assert.deepEqual(guardAndBody, [
+  ['ready', 'rust-inherent-source-candidate'],
+  ['run', 'rust-inherent-source-candidate'],
+ ]);
+});
+
 // hir-def's block scopes and globs.rs::glob_shadowed_def resolve the inner
 // binding before a same-spelled item in an outer module.
 test('Rust rust-analyzer block glob lookup preserves the imported receiver identity',t=>{

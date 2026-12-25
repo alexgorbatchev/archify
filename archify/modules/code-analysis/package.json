@@ -32,11 +32,11 @@
   "devDependencies": {
     "@types/node": "^18.19.130",
     "@xmldom/xmldom": "0.9.12",
-    "ajv": "^8.17.1",
+    "ajv": "^8.20.0",
     "ajv-draft-04": "^1.0.0",
     "ajv-formats": "^3.0.1",
     "esbuild": "0.28.2",
     "java-parser": "3.0.1",
-    "typescript": "5.9.3"
+    "typescript": "6.0.3"
   }
 }

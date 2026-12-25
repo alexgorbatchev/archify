@@ -1169,6 +1169,7 @@ impl Analysis {
                                 let item = ItemFn {
                                     attrs: m.attrs.clone(),
                                     vis: Visibility::Inherited,
+                                    modifiers: m.modifiers.clone(),
                                     sig: m.sig.clone(),
                                     block: Box::new(m.default.clone().unwrap()),
                                 };
@@ -1258,7 +1259,7 @@ impl Analysis {
                                 param
                                     .default
                                     .as_ref()
-                                    .and_then(|ty| type_hint(ty, &struct_generics))
+                                    .and_then(|(_, ty)| type_hint(ty, &struct_generics))
                             })
                             .collect(),
                     );
@@ -1340,7 +1341,7 @@ impl Analysis {
                     let trait_ref = im
                         .trait_
                         .as_ref()
-                        .map(|(_, path, _)| (path_parts(path), path.leading_colon.is_some()));
+                        .map(|(path, _)| (path_parts(path), path.leading_colon.is_some()));
                     let self_path = match im.self_ty.as_ref() {
                         Type::Path(p) if p.qself.is_none() => {
                             Some((path_parts(&p.path), p.path.leading_colon.is_some()))
@@ -1385,7 +1386,7 @@ impl Analysis {
                     if let Some((trait_path, absolute)) = &trait_ref {
                         let mut args = Vec::new();
                         if let Some(segment) =
-                            im.trait_.as_ref().and_then(|(_, path, _)| path.segments.last())
+                            im.trait_.as_ref().and_then(|(path, _)| path.segments.last())
                         {
                             if let PathArguments::AngleBracketed(list) = &segment.arguments {
                                 for arg in &list.args {
@@ -1430,6 +1431,7 @@ impl Analysis {
                             let item = ItemFn {
                                 attrs: f.attrs.clone(),
                                 vis: f.vis.clone(),
+                                modifiers: f.modifiers.clone(),
                                 sig: f.sig.clone(),
                                 block: Box::new(f.block),
                             };
@@ -1697,7 +1699,7 @@ impl Analysis {
             "implLine": impl_line, "implColumn": impl_column,
             "selfType": implementation.self_ty.to_token_stream().to_string(),
         });
-        if let Some((_, path, _)) = &implementation.trait_ {
+        if let Some((path, _)) = &implementation.trait_ {
             origin["trait"] = json!(path.to_token_stream().to_string());
         }
         let template = json!({
@@ -2052,7 +2054,7 @@ impl Analysis {
         arguments
             .inputs
             .iter()
-            .map(|input| self.type_shape(input, generics, module))
+            .map(|input| self.type_shape(&input.ty, generics, module))
             .collect()
     }
     fn closure_inputs(
@@ -2063,7 +2065,7 @@ impl Analysis {
         module: usize,
     ) -> Option<Vec<Shape>> {
         let inputs: Vec<Shape> = match ty {
-            Type::BareFn(function) => function
+            Type::FnPtr(function) => function
                 .inputs
                 .iter()
                 .map(|arg| self.type_shape(&arg.ty, generics, module))
@@ -3263,7 +3265,7 @@ impl Scanner<'_> {
             };
             let (start, _) = self
                 .a
-                .bytes(&self.function.file, closure.or1_token.span);
+                .bytes(&self.function.file, closure.inputs_begin.span);
             self.closure_types.insert(start, shapes);
         }
     }
@@ -3991,7 +3993,11 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         };
         for arm in &node.arms {
             let mut scope = Scope::default();
-            if let Pat::TupleStruct(tuple) = &arm.pat {
+            let (pattern, guard) = match &arm.pat {
+                Pat::Guard(guard) => (guard.pat.as_ref(), Some(guard.guard.as_ref())),
+                pattern => (pattern, None),
+            };
+            if let Pat::TupleStruct(tuple) = pattern {
                 let Some(variant) =
                     tuple.path.segments.last().map(|s| s.ident.to_string())
                 else {
@@ -4037,7 +4043,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
                 }
             }
             self.scopes.push(scope);
-            if let Some((_, guard)) = &arm.guard {
+            if let Some(guard) = guard {
                 self.visit_expr(guard);
             }
             self.visit_expr(&arm.body);
@@ -4046,7 +4052,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
     fn visit_expr_closure(&mut self, closure: &'ast ExprClosure) {
         let mut scope = Scope::default();
-        let (start, _) = self.a.bytes(&self.function.file, closure.or1_token.span);
+        let (start, _) = self.a.bytes(&self.function.file, closure.inputs_begin.span);
         let bindings = self.closure_types.remove(&start);
         let generics: BTreeSet<String> = self
             .scopes
@@ -4127,12 +4133,16 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
     fn visit_arm(&mut self, arm: &'ast Arm) {
         let mut scope = Scope::default();
+        let (pattern, guard) = match &arm.pat {
+            Pat::Guard(guard) => (guard.pat.as_ref(), Some(guard.guard.as_ref())),
+            pattern => (pattern, None),
+        };
         let mut names = Vec::new();
-        pattern_names(&arm.pat, &mut names);
+        pattern_names(pattern, &mut names);
         scope.values.extend(names);
         self.scopes.push(scope);
-        if let Some((_, guard)) = &arm.guard {
-            self.visit_expr(guard)
+        if let Some(guard) = guard {
+            self.visit_expr(guard);
         }
         self.visit_expr(&arm.body);
         self.scopes.pop();

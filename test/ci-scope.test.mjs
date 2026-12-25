@@ -634,7 +634,7 @@ test('package smoke requires a bound candidate only when packaging is selected',
     assert.equal(run.status, expected, JSON.stringify(overrides));
   }
   for (const step of workflow.jobs['package-smoke'].steps) {
-    if (step.uses === 'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093'
+    if (step.uses === 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
       || step.name === 'Verify candidate archive SHA-256 before extraction'
       || step.name === 'Extract packaged skill'
       || step.name === 'Validate packaged skill without installing dependencies') {

@@ -15,19 +15,19 @@
     "test:browser": "node --test --test-name-pattern=\"real Chrome\" ../test/site-language-continuity.test.mjs test/community-browser.test.mjs test/agent-diagrams-browser.test.mjs test/mco-source-case-browser.test.mjs test/compare-browser.test.mjs test/task-cases.test.mjs test/source-cases.test.mjs test/gallery-browser.test.mjs test/clipboard-browser.test.mjs test/guide-keyboard-browser.test.mjs"
   },
   "dependencies": {
-    "@astrojs/react": "^6.0.6",
-    "@tailwindcss/vite": "^4.3.3",
-    "astro": "^7.3.3",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0",
-    "tailwindcss": "^4.3.3"
+    "@astrojs/react": "~6.0.6",
+    "@tailwindcss/vite": "^4.3.5",
+    "astro": "~7.3.8",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
-    "@astrojs/check": "^0.9.10",
-    "@types/react": "^19.3.0",
+    "@astrojs/check": "^0.9.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "parse5": "^8.0.1",
+    "parse5": "^8.1.1",
     "typescript": "~6.0.3"
   },
-  "packageManager": "pnpm@12.21.0"
+  "packageManager": "pnpm@12.30.1"
 }

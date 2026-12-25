@@ -143,8 +143,8 @@ test('release prevents manifest preannouncement and smokes the exact archive bef
   assertPinnedAction(
     upload,
     'softprops/action-gh-release',
-    'efb35369e0ad2afab669f228072c1b0d510eae64',
-    'v3.0.3',
+    '4b16ca36ffa01f3b44351ceb81325d21f48602d5',
+    'v3.1.1',
   );
   assert.match(upload, /files: archify\.zip/);
   assert.match(followUp, /docs\/skill-updates\/archify\/stable\.json/);
@@ -187,7 +187,7 @@ test('an exact tag fetch restores an annotated object after a SHA-only checkout'
   }
 });
 
-test('CI binds a public notifier manifest to the Release asset, tagged archive, and tag tree build', () => {
+test('CI binds a public notifier manifest to the Release asset, historical archive, and tag tree build', () => {
   const workflow = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'ci.yml'), 'utf8');
   const job = parse(workflow).jobs['published-update-manifest'];
   const step = job.steps.find(step => step.name === 'Public notifier manifest must reference an existing stable Release');
@@ -219,15 +219,15 @@ test('CI binds a public notifier manifest to the Release asset, tagged archive, 
   assert.match(script, /releases\/assets\/\$\{release_asset_id\}/);
   assert.match(script, /Accept: application\/octet-stream/);
   assert.match(script, /refs\/tags\/v\$\{manifest_version\}:refs\/tags\/v\$\{manifest_version\}/);
-  assert.match(script, /git show "v\$\{manifest_version\}:archify\.zip" > "\$tagged_archive"/);
+  assert.match(script, /git cat-file blob "\$tag_ref:archify\.zip" > "\$tagged_archive"/);
   assert.match(script, /cmp -s "\$published_archive" "\$tagged_archive"/);
   assert.match(script, /check-stable-update-manifest\.mjs/);
   assert.match(script, /--archive "\$published_archive"/);
   assert.match(script, /--tag "v\$\{manifest_version\}"/);
   assert.match(script, /--source-ref "v\$\{manifest_version\}"/);
-  assert.match(script, /git worktree add --detach "\$tag_checkout" "v\$\{manifest_version\}"/);
+  assert.match(script, /git worktree add --detach "\$tag_checkout" "\$tag_ref"/);
   assert.match(script, /"\$tag_checkout\/scripts\/build-zip\.sh" "\$rebuilt_archive"/);
-  assert.match(script, /cmp -s "\$rebuilt_archive" "\$tagged_archive"/);
+  assert.match(script, /cmp -s "\$rebuilt_archive" "\$published_archive"/);
   assert.match(script, /manifest_version" == "2\.15\.0"/);
   assert.match(script, /missing the deterministic archive builder/);
 });
@@ -244,7 +244,7 @@ test('CI passes the byte-matched candidate archive to package smoke with a bound
   assert.equal(rebuild.env.ARCHIVE_SHA, '${{ github.sha }}');
   assert.equal(rebuild.if, selected);
   assert.equal(upload.if, selected);
-  assert.equal(upload.uses, 'actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808');
+  assert.equal(upload.uses, 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9');
   assert.equal(upload.with.path, '${{ runner.temp }}/candidate-package/archify.zip');
   assert.equal(upload.with['if-no-files-found'], 'error');
   assert.ok(zip.steps.indexOf(rebuild) < zip.steps.indexOf(upload));
@@ -260,7 +260,7 @@ test('CI passes the byte-matched candidate archive to package smoke with a bound
   assert.equal(guard.env.ARCHIVE_SHA, '${{ needs.zip-freshness.outputs.archive_sha }}');
   assert.equal(guard.env.EXPECTED_ARCHIVE_SHA, '${{ github.sha }}');
   const download = smoke.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
-  assert.equal(download.uses, 'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093');
+  assert.equal(download.uses, 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333');
   assert.ok(upload.with.name);
   assert.equal(download.with.name, upload.with.name);
   assert.equal(download.with.path, '${{ runner.temp }}/archify-candidate');
@@ -364,22 +364,22 @@ test('GitHub Pages deploys the verified website artifact only after every reposi
   assertPinnedAction(
     job,
     'actions/upload-pages-artifact',
-    'fc324d3547104276b827a68afc52ff2a11cc49c9',
-    'v5.0.0',
+    '184611a949513b20f61dfa428290541c8711cfdf',
+    'v5.0.1',
   );
   assertPinnedAction(
     job,
     'actions/download-artifact',
-    'd3f86a106a0bac45b974a628896c90dbdf5c8093',
-    'v4.3.0',
+    '9000827ccba6bdab643e8b6fd33ac0654aef8333',
+    'v8.0.2',
   );
   assert.match(job, /name: website-dist/);
   assert.match(job, /path: website\/dist/);
   assertPinnedAction(
     job,
     'actions/deploy-pages',
-    'cd2ce8fcbc39b97be8ca5fce6e763baed58fa128',
-    'v5.0.0',
+    '368f82528645a54fb793d4d04e342629a3f51346',
+    'v5.0.1',
   );
   const website = workflowJob(workflow, 'website');
   assert.match(website, /pnpm run check && pnpm run build && pnpm test/);
@@ -387,8 +387,8 @@ test('GitHub Pages deploys the verified website artifact only after every reposi
   assertPinnedAction(
     website,
     'actions/upload-artifact',
-    '65462800fd760344b1a7b4382951275a0abb4808',
-    'v4.3.3',
+    'cf430e030ddbb5b0abf93d22962f4752f3646cd9',
+    'v7.0.2',
   );
   assert.match(website, /name: website-dist/);
   const browser = workflowJob(workflow, 'browser-regression');
@@ -1805,7 +1805,9 @@ test('CI and tagged releases keep real Windows paths on both Nodes and detailed 
     const job = workflowJob(workflow, 'windows-test-portability');
     assert.match(job, /runs-on:\s*windows-latest/);
     if (label !== 'CI') assert.match(job, /node-version:\s*\[22, 24\]/);
-    assert.match(job, /node-version:\s*\$\{\{ matrix\.node-version \}\}/);
+    const archiveLane = label === 'CI' ? "matrix.profile == '--controlled'" : 'matrix.node-version == 22';
+    assert.ok(job.includes(`node-version: \${{ ${archiveLane} && '22.23.4' || matrix.node-version }}`),
+      `${label} must use canonical archive zlib in its archive-building lane`);
     assert.match(job, /pnpm install --frozen-lockfile --ignore-scripts/);
     assert.match(job, /node scripts\/run-windows-path-tests\.mjs/);
     assert.ok(job.includes(label === 'CI' ? '${{ matrix.profile }}' : "matrix.node-version == 24 && '--smoke' || ''"),

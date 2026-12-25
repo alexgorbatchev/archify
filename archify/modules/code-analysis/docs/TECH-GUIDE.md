@@ -113,7 +113,7 @@ Here `require` is a local variable, not the CommonJS loader. Syntax alone cannot
 
 ### Project SDK and configuration
 
-The default `typescript.sdk: "bundled"` uses Archify's TypeScript 5.9.3. It follows project configs and references without executing code from the analyzed checkout. Pinned-tree analysis always uses the bundled SDK and captured resolution inputs, even when a live capture is configured to use an installed SDK.
+The default `typescript.sdk: "bundled"` uses Archify's TypeScript 6.0.3. It follows project configs and references without executing code from the analyzed checkout. Pinned-tree analysis always uses the bundled SDK and captured resolution inputs, even when a live capture is configured to use an installed SDK.
 
 For trusted projects, `typescript.sdk: "auto"` discovers TypeScript packages in the selected source's `node_modules` or in ancestor `node_modules` directories, including ancestors above a narrower analysis root such as `src/`. An explicit `typescript.sdk` names a TypeScript package directory relative to the analysis root or by absolute path. Both opt-ins execute code from the selected TypeScript package in the Archify process. They use installed packages without downloading an SDK or running project application and build scripts.
 

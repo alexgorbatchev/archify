@@ -2,17 +2,17 @@
   "schemaVersion": 1,
   "skillId": "archify",
   "channel": "stable",
-  "version": "3.3.4",
-  "publishedAt": "2026-12-01T14:11:07Z",
+  "version": "3.4.0",
+  "publishedAt": "2026-12-18T18:39:02Z",
   "source": {
     "repository": "https://github.com/tt-a1i/archify",
-    "ref": "v3.3.4",
-    "treeSha": "17e3b5bf3bbccad96e2baf9c71791b02e8ca1734"
+    "ref": "v3.4.0",
+    "treeSha": "d30c4c1501229edfcdd598c1d9f96044c2c4e65e"
   },
   "artifact": {
-    "sha256": "5fe3dc8ea44ba520fb85bdd7ab7f0ceff6ee8c8957eef91d6540dc947d8c5f99"
+    "sha256": "559015d0ad1e863ad381d6fe42c0b7362a966a5d3ac41b161681603213dfa799"
   },
-  "summary": "Defaults Explainer to lightweight offer mode with opt-in proactive and opt-out on-demand, and links contributor card replies to archify.si.",
-  "releaseNotes": "https://github.com/tt-a1i/archify/releases/tag/v3.3.4",
+  "summary": "Ships offline Direct Edit, four hand-drawn presets, Direction 1 icons, .pptx/.excalidraw export, Big-3 layout upgrades, and Kotlin/TS fixes.",
+  "releaseNotes": "https://github.com/tt-a1i/archify/releases/tag/v3.4.0",
   "severity": "normal"
 }

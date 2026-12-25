@@ -20,7 +20,7 @@ const [major, minor] = process.versions.node.split('.').map(Number);
 // Canonical Node 22 regression lanes exercise the real installer. Other Node
 // compatibility lanes run Archify's core smoke, not this installer matrix.
 const installerSkip = major > 22 || (major === 22 && minor >= 20)
-  ? false : 'skills 1.7.0 requires Node >=22.20.0';
+  ? false : 'skills 1.12.2 requires Node >=22.20.0';
 
 function metadata(content) {
   const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
@@ -61,7 +61,7 @@ test('distributed ZIP carries the same valid Skill frontmatter as source', (t) =
 test('real Skills CLI keeps source and ZIP installs scoped to the requested Skill', {
   skip: installerSkip,
 }, async (t) => {
-  assert.equal(JSON.parse(fs.readFileSync(skillsPackage, 'utf8')).version, '1.7.0');
+  assert.equal(JSON.parse(fs.readFileSync(skillsPackage, 'utf8')).version, '1.12.2');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'archify-skills-install-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const source = path.join(tmp, 'source');

@@ -16,7 +16,7 @@ jobs:
   update:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Upstream PR #6: Node 24 migration, before v1.0.6's chart-rendering changes.
       - uses: narayann7/star-history-action@00dfada13f106e4114ee46728aa415857078e76c
         with:

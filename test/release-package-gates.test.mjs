@@ -187,7 +187,7 @@ test('an exact tag fetch restores an annotated object after a SHA-only checkout'
   }
 });
 
-test('CI binds a public notifier manifest to the Release asset, tagged archive, and tag tree build', () => {
+test('CI binds a public notifier manifest to the Release asset, historical archive, and tag tree build', () => {
   const workflow = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'ci.yml'), 'utf8');
   const job = parse(workflow).jobs['published-update-manifest'];
   const step = job.steps.find(step => step.name === 'Public notifier manifest must reference an existing stable Release');
@@ -219,15 +219,15 @@ test('CI binds a public notifier manifest to the Release asset, tagged archive, 
   assert.match(script, /releases\/assets\/\$\{release_asset_id\}/);
   assert.match(script, /Accept: application\/octet-stream/);
   assert.match(script, /refs\/tags\/v\$\{manifest_version\}:refs\/tags\/v\$\{manifest_version\}/);
-  assert.match(script, /git show "v\$\{manifest_version\}:archify\.zip" > "\$tagged_archive"/);
+  assert.match(script, /git cat-file blob "\$tag_ref:archify\.zip" > "\$tagged_archive"/);
   assert.match(script, /cmp -s "\$published_archive" "\$tagged_archive"/);
   assert.match(script, /check-stable-update-manifest\.mjs/);
   assert.match(script, /--archive "\$published_archive"/);
   assert.match(script, /--tag "v\$\{manifest_version\}"/);
   assert.match(script, /--source-ref "v\$\{manifest_version\}"/);
-  assert.match(script, /git worktree add --detach "\$tag_checkout" "v\$\{manifest_version\}"/);
+  assert.match(script, /git worktree add --detach "\$tag_checkout" "\$tag_ref"/);
   assert.match(script, /"\$tag_checkout\/scripts\/build-zip\.sh" "\$rebuilt_archive"/);
-  assert.match(script, /cmp -s "\$rebuilt_archive" "\$tagged_archive"/);
+  assert.match(script, /cmp -s "\$rebuilt_archive" "\$published_archive"/);
   assert.match(script, /manifest_version" == "2\.15\.0"/);
   assert.match(script, /missing the deterministic archive builder/);
 });

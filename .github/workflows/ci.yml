@@ -421,75 +421,108 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          manifest_identity="$(node --input-type=module -e '
-            import fs from "node:fs";
-            import { compareSemver, validateStableUpdateManifest } from "./archify/scripts/update-contract.mjs";
-            const manifest = validateStableUpdateManifest(JSON.parse(fs.readFileSync("./docs/skill-updates/archify/stable.json", "utf8")));
-            const tracksZip = compareSemver(manifest.version, "3.3.5") <= 0;
-            process.stdout.write([manifest.version, manifest.source.repository, tracksZip].join("\t"));
-          ')"
-          IFS=$'\t' read -r manifest_version source_repository tracks_zip <<< "$manifest_identity"
+          manifest_identity() {
+            node --input-type=module -e '
+              import fs from "node:fs";
+              import { compareSemver, validateStableUpdateManifest } from "./archify/scripts/update-contract.mjs";
+              const manifest = validateStableUpdateManifest(JSON.parse(fs.readFileSync(process.argv[1], "utf8")));
+              const tracksZip = compareSemver(manifest.version, "3.3.5") <= 0;
+              process.stdout.write([manifest.version, manifest.source.repository, tracksZip].join("\t"));
+            ' "$1"
+          }
+          manifest_path="docs/skill-updates/archify/stable.json"
+          local_identity="$(manifest_identity "$manifest_path")"
+          IFS=$'\t' read -r manifest_version source_repository _ <<< "$local_identity"
           release_repository="${source_repository#https://github.com/}"
           # Independent adapter releases such as archify-dsh-v1.1.0 are stable
           # GitHub releases too, so releases/latest can name them instead of the
           # Archify Skill. Select the newest release whose tag is an Archify
           # v<major>.<minor>.<patch> tag.
           latest_stable_tag="$(gh api "repos/${release_repository}/releases?per_page=100" --jq '[.[] | select(.draft == false and .prerelease == false) | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))][0].tag_name')"
+          public_manifest=""
           if [[ "$latest_stable_tag" != "v${manifest_version}" ]]; then
-            echo "::error::stable.json v${manifest_version} must match the latest published stable Release ${latest_stable_tag:-'(missing)'}"
-            exit 1
-          fi
-          release_asset_id="$(gh api "repos/${release_repository}/releases/tags/v${manifest_version}" --jq 'select(.draft == false and .prerelease == false) | .assets[] | select(.name == "archify.zip") | .id')"
-          if [[ -z "$release_asset_id" ]]; then
-            echo "::error::v${manifest_version} must have a published stable GitHub Release with an archify.zip asset before stable.json is merged"
-            exit 1
-          fi
-          published_archive="$RUNNER_TEMP/archify-v${manifest_version}.zip"
-          gh api "repos/${release_repository}/releases/assets/${release_asset_id}" \
-            -H 'Accept: application/octet-stream' > "$published_archive"
-          git fetch --force --no-tags --depth=1 "$source_repository" \
-            "refs/tags/v${manifest_version}:refs/tags/v${manifest_version}"
-          # Select the archive contract by version. A missing blob must never
-          # switch an older release to the newer build-only verification.
-          tag_ref="refs/tags/v${manifest_version}"
-          archive_entry="$(git ls-tree "$tag_ref" -- archify.zip)"
-          if [[ "$tracks_zip" == true ]]; then
-            if [[ ! "$archive_entry" =~ ^100(644|755)" blob " ]]; then
-              echo "::error::v${manifest_version} must track archify.zip as a regular file"
+            # A fork can still ship an older version. Bind its checked-in manifest to
+            # that exact version and independently verify the live upstream notifier.
+            if [[ "${GITHUB_REPOSITORY:-$release_repository}" == "$release_repository" ]] ||
+               [[ ! "$latest_stable_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+               ! node --input-type=module -e '
+                 import fs from "node:fs";
+                 import { compareSemver } from "./archify/scripts/update-contract.mjs";
+                 const installed = JSON.parse(fs.readFileSync("archify/package.json", "utf8")).version;
+                 process.exit(installed === process.argv[1] && compareSemver(installed, process.argv[2]) < 0 ? 0 : 1);
+               ' "$manifest_version" "${latest_stable_tag#v}"; then
+              echo "::error::stable.json v${manifest_version} must match the latest published stable Release ${latest_stable_tag:-'(missing)'}"
               exit 1
             fi
-            tagged_archive="$RUNNER_TEMP/archify-tag-v${manifest_version}.zip"
-            git cat-file blob "$tag_ref:archify.zip" > "$tagged_archive"
-            if ! cmp -s "$published_archive" "$tagged_archive"; then
-              echo "::error::the published archify.zip asset must byte-match archify.zip committed at v${manifest_version}"
+            public_manifest="$RUNNER_TEMP/archify-public-stable.json"
+            gh api "repos/${release_repository}/contents/$manifest_path" \
+              -H 'Accept: application/vnd.github.raw+json' > "$public_manifest"
+            public_identity="$(manifest_identity "$public_manifest")"
+            if [[ "$latest_stable_tag" != "v${public_identity%%$'\t'*}" ]]; then
+              echo "::error::the upstream public manifest must match $latest_stable_tag"
               exit 1
             fi
-          elif [[ -n "$archive_entry" ]]; then
-            echo "::error::v${manifest_version} must not track archify.zip"
-            exit 1
           fi
-          node scripts/check-stable-update-manifest.mjs \
-            --archive "$published_archive" \
-            --tag "v${manifest_version}" \
-            --source-ref "v${manifest_version}"
-          if [[ "$manifest_version" == "2.15.0" ]]; then
-            echo "::notice::v2.15.0 predates the deterministic builder; its published asset is bound to the exact tagged archive blob"
-            exit 0
-          fi
-          for file in build-zip.sh stage-clean-skill.mjs write-deterministic-zip.mjs; do
-            if ! git cat-file -e "$tag_ref:scripts/$file"; then
-              echo "::error::v${manifest_version} is missing the deterministic archive builder: $file"
+
+          verify_release() (
+            IFS=$'\t' read -r manifest_version source_repository tracks_zip <<< "$2"
+            release_asset_id="$(gh api "repos/${release_repository}/releases/tags/v${manifest_version}" --jq 'select(.draft == false and .prerelease == false) | .assets[] | select(.name == "archify.zip") | .id')"
+            if [[ -z "$release_asset_id" ]]; then
+              echo "::error::v${manifest_version} must have a published stable GitHub Release with an archify.zip asset before stable.json is merged"
               exit 1
             fi
-          done
-          tag_checkout="$RUNNER_TEMP/archify-tag-v${manifest_version}"
-          rebuilt_archive="$RUNNER_TEMP/archify-rebuilt-v${manifest_version}.zip"
-          git worktree add --detach "$tag_checkout" "$tag_ref"
-          trap 'git worktree remove "$tag_checkout"' EXIT
-          "$tag_checkout/scripts/build-zip.sh" "$rebuilt_archive"
-          if ! cmp -s "$rebuilt_archive" "$published_archive"; then
-            echo "::error::the published archify.zip asset must match the deterministic build of v${manifest_version}"
-            exit 1
+            published_archive="$RUNNER_TEMP/archify-v${manifest_version}.zip"
+            gh api "repos/${release_repository}/releases/assets/${release_asset_id}" \
+              -H 'Accept: application/octet-stream' > "$published_archive"
+            git fetch --force --no-tags --depth=1 "$source_repository" \
+              "refs/tags/v${manifest_version}:refs/tags/v${manifest_version}"
+            # Select the archive contract by version. A missing blob must never
+            # switch an older release to the newer build-only verification.
+            tag_ref="refs/tags/v${manifest_version}"
+            archive_entry="$(git ls-tree "$tag_ref" -- archify.zip)"
+            if [[ "$tracks_zip" == true ]]; then
+              if [[ ! "$archive_entry" =~ ^100(644|755)" blob " ]]; then
+                echo "::error::v${manifest_version} must track archify.zip as a regular file"
+                exit 1
+              fi
+              tagged_archive="$RUNNER_TEMP/archify-tag-v${manifest_version}.zip"
+              git cat-file blob "$tag_ref:archify.zip" > "$tagged_archive"
+              if ! cmp -s "$published_archive" "$tagged_archive"; then
+                echo "::error::the published archify.zip asset must byte-match archify.zip committed at v${manifest_version}"
+                exit 1
+              fi
+            elif [[ -n "$archive_entry" ]]; then
+              echo "::error::v${manifest_version} must not track archify.zip"
+              exit 1
+            fi
+            node scripts/check-stable-update-manifest.mjs \
+              --manifest "$1" \
+              --archive "$published_archive" \
+              --tag "v${manifest_version}" \
+              --source-ref "v${manifest_version}"
+            if [[ "$manifest_version" == "2.15.0" ]]; then
+              echo "::notice::v2.15.0 predates the deterministic builder; its published asset is bound to the exact tagged archive blob"
+              exit 0
+            fi
+            for file in build-zip.sh stage-clean-skill.mjs write-deterministic-zip.mjs; do
+              if ! git cat-file -e "$tag_ref:scripts/$file"; then
+                echo "::error::v${manifest_version} is missing the deterministic archive builder: $file"
+                exit 1
+              fi
+            done
+            tag_checkout="$RUNNER_TEMP/archify-tag-v${manifest_version}"
+            rebuilt_archive="$RUNNER_TEMP/archify-rebuilt-v${manifest_version}.zip"
+            git worktree add --detach "$tag_checkout" "$tag_ref"
+            trap 'git worktree remove "$tag_checkout"' EXIT
+            "$tag_checkout/scripts/build-zip.sh" "$rebuilt_archive"
+            if ! cmp -s "$rebuilt_archive" "$published_archive"; then
+              echo "::error::the published archify.zip asset must match the deterministic build of v${manifest_version}"
+              exit 1
+            fi
+          )
+          verify_release "$manifest_path" "$local_identity"
+          if [[ -n "$public_manifest" ]]; then
+            verify_release "$public_manifest" "$public_identity"
           fi
 
   package-smoke:

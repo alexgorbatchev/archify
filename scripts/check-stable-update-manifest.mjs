@@ -27,7 +27,7 @@ function fail(message) {
 
 function readJson(relativePath) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(repoRoot, relativePath), 'utf8'));
+    return JSON.parse(fs.readFileSync(path.resolve(repoRoot, relativePath), 'utf8'));
   } catch {
     fail(`${relativePath} is missing or invalid JSON.`);
     return {};
@@ -43,7 +43,9 @@ if (sourceRef !== 'HEAD' && sourceRef !== tag) {
 }
 
 const packageJson = readJson('archify/package.json');
-const manifest = readJson('docs/skill-updates/archify/stable.json');
+const manifestPath = argument('--manifest');
+if (manifestPath && sourceRef === 'HEAD') fail('--manifest is only valid for an exact release tag.');
+const manifest = readJson(manifestPath || 'docs/skill-updates/archify/stable.json');
 if (version && sourceRef === 'HEAD' && packageJson?.version !== version) {
   fail(`archify/package.json ${packageJson?.version || '(missing)'} does not match ${tag}.`);
 }

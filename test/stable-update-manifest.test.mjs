@@ -91,6 +91,10 @@ test('stable release gate binds manifest tag, tree, and final archive digest', (
     assert.equal(passing.status, 0, passing.stderr);
     assert.match(passing.stdout, /stable update manifest ok: v3\.0\.0/);
 
+    const overrideHead = runCheck(fixture, archive, ['--manifest', manifestPath]);
+    assert.notEqual(overrideHead.status, 0);
+    assert.match(overrideHead.stderr, /--manifest is only valid for an exact release tag/);
+
     writeJson(path.join(fixture, 'archify', 'package.json'), { version: '4.0.0-dev.0' });
     const historicalRelease = runCheck(fixture, archive, ['--source-ref', 'v3.0.0']);
     assert.equal(historicalRelease.status, 0, historicalRelease.stderr);
